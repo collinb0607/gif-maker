@@ -196,6 +196,11 @@ def probe_video(ffmpeg, path):
     m = re.search(r"(\d+(?:\.\d+)?)\s*fps", out)
     if m:
         fps = float(m[1])
+    # Phone videos are often stored sideways with a "turn 90°" flag, and FFmpeg turns them
+    # upright when it reads them: report the size as shown.
+    m = re.search(r"rotation of (-?\d+(?:\.\d+)?) degrees", out) or re.search(r"rotate\s*:\s*(-?\d+)", out)
+    if m and w and round(abs(float(m[1]))) % 180 == 90:
+        w, h = h, w
     has_audio = bool(re.search(r"Stream #.*Audio:", out))
     return dur, w, h, fps, has_audio, (None if dur or w else explain_probe_error(out))
 
