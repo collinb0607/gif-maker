@@ -90,6 +90,21 @@ PALETTE_MAX_WIDTH = 640  # GIF palette is built from a downscaled copy: same col
 _POPEN_FLAGS = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
 
 
+def run_ffmpeg_queries(path, *queries):
+    """FFmpeg's output for several questions (argument lists), asked at the same time:
+    each is its own process, so together they take as long as the slowest, not the sum."""
+    procs = []
+    try:
+        for args in queries:
+            procs.append(subprocess.Popen([path] + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                          stdin=subprocess.DEVNULL, text=True, errors="replace", **_POPEN_FLAGS))
+        return [p.communicate(timeout=15)[0] for p in procs]
+    finally:
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+
+
 def ffmpeg_check(path):
     """Return (usable, version_string) for an FFmpeg binary.
 
@@ -97,10 +112,7 @@ def ffmpeg_check(path):
     on (FFmpeg 2.6+, 2015). Old copies bundled with other software often don't.
     """
     try:
-        ver = subprocess.run([path, "-version"], capture_output=True, text=True,
-                             errors="replace", timeout=15, **_POPEN_FLAGS).stdout
-        filters = subprocess.run([path, "-filters"], capture_output=True, text=True,
-                                 errors="replace", timeout=15, **_POPEN_FLAGS).stdout
+        ver, filters = run_ffmpeg_queries(path, ["-version"], ["-filters"])
     except (OSError, subprocess.SubprocessError):
         return False, "couldn't run"
     m = re.search(r"version\s+(\S+)", ver)
