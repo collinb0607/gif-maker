@@ -846,7 +846,7 @@ class GifMakerApp:
 
     def _on_drop(self, paths):
         """A video dropped on the window: use it like one picked with Browse."""
-        if self.go_btn.instate(["disabled"]):
+        if self.go_btn.cget("state") == "disabled":
             self.status.config(text="Wait for this video to finish before choosing another.")
             return
         files = [p for p in paths if os.path.isfile(p)]
