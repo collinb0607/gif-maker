@@ -557,6 +557,7 @@ class GifMakerApp:
         self.ffmpeg, self.ffmpeg_desc = find_ffmpeg()
         self.encoders = available_encoders(self.ffmpeg) if self.ffmpeg else set()
         self.proc = None
+        self.worker = None  # the thread making the file
         self.cancelled = False
         self.video_info = (None, None, None, None)
         self.has_audio = False
@@ -923,7 +924,11 @@ class GifMakerApp:
             # Drop a known-but-wrong extension (e.g. .gif when saving MP4)
             name = (base if cur.lower().lstrip(".") in {f["ext"] for f in FORMATS.values()}
                     else name) + "." + ext
-        return os.path.join(out_dir, name)
+        path = os.path.join(out_dir, name)
+        src = self.v["src"].get().strip()
+        if src and os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(src)):
+            raise ValueError("The output file name is the same as the video. Pick another name.")
+        return path
 
     def _confirm_overwrite(self, path):
         return not os.path.exists(path) or messagebox.askyesno(
@@ -999,11 +1004,15 @@ class GifMakerApp:
         except ValueError as e:
             messagebox.showwarning("Check settings", str(e))
             return
-        opts["dst"] = dst
+        # Made under a temporary name (FFmpeg picks the format from the extension, so that
+        # stays last), and renamed over the real one only once it's finished.
+        opts["dst"] = dst if preview else f"{os.path.splitext(dst)[0]}.part.{opts['ext']}"
+        opts["final"] = dst
         self.cancelled = False
         self._set_busy(True)
         # Run FFmpeg off the UI thread so the window stays responsive.
-        threading.Thread(target=self._worker, args=(opts, preview), daemon=True).start()
+        self.worker = threading.Thread(target=self._worker, args=(opts, preview), daemon=True)
+        self.worker.start()
 
     def _set_busy(self, busy):
         state = "disabled" if busy else "normal"
@@ -1023,9 +1032,14 @@ class GifMakerApp:
             self.proc.terminate()
 
     def _run(self, cmd):
-        """Run one FFmpeg command; raise Cancelled / EncodeError on failure."""
+        """Run one FFmpeg command; raise Cancelled / EncodeError on failure. 'cancelled' is
+        checked around the start too: cancel() can't stop a process that isn't running yet."""
+        if self.cancelled:
+            raise Cancelled()
         self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                      text=True, errors="replace", **_POPEN_FLAGS)
+        if self.cancelled:
+            self.proc.terminate()
         _, err = self.proc.communicate()
         if self.cancelled:
             raise Cancelled()
@@ -1139,6 +1153,9 @@ class GifMakerApp:
     def _worker(self, o, preview):
         try:
             result = self._encode(o)
+            if not preview:
+                os.replace(o["dst"], o["final"])
+                result["path"] = o["final"]
         except Cancelled:
             self._remove(o["dst"])
             return self._finish("Canceled.")
@@ -1146,6 +1163,7 @@ class GifMakerApp:
             self._remove(o["dst"])
             return self._finish("FFmpeg failed.", error=str(e))
         except Exception as e:  # never leave the UI stuck in "busy" state
+            self._remove(o["dst"])
             return self._finish("Error.", error=f"{type(e).__name__}: {e}")
 
         note = ("" if result["met"] or not result["max_bytes"] else
@@ -1160,8 +1178,8 @@ class GifMakerApp:
                 return self._finish("Couldn't load the preview.", error=f"{type(e).__name__}: {e}")
             self._finish(f"Preview ready: {fmt_size(result['size'])}{note}", preview=result)
         else:
-            self._finish(f"Done! {os.path.basename(o['dst'])} — {fmt_size(result['size'])}{note}",
-                         path=o["dst"])
+            self._finish(f"Done! {os.path.basename(o['final'])} — {fmt_size(result['size'])}{note}",
+                         path=o["final"])
 
     def _finish(self, msg, path=None, error=None, preview=None):
         """Hand results back to the UI thread (Tk isn't thread-safe)."""
@@ -1201,6 +1219,9 @@ class GifMakerApp:
 
     def on_close(self):
         self.cancel()
+        self.root.withdraw()  # gone at once, while the worker removes its unfinished file
+        if self.worker:
+            self.worker.join(timeout=5)
         if self.preview_win:
             self.preview_win.close()
         for p in self.temp_files:
