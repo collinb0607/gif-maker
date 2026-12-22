@@ -565,6 +565,7 @@ class GifMakerApp:
         self.worker = None  # the thread making the file
         self.cancelled = False
         self.video_info = (None, None, None, None)
+        self.info_path = None  # the file video_info is about
         self.has_audio = False
         self.temp_files = []
         self.preview_win = None
@@ -874,6 +875,7 @@ class GifMakerApp:
             except OSError as e:  # FFmpeg binary couldn't be launched at all
                 info, self.has_audio, err = (None, None, None, None), False, f"Couldn't run FFmpeg: {e}"
             self.video_info = tuple(info)
+            self.info_path = path
             dur, w, h, fps = self.video_info
             bits = []
             if dur: bits.append(f"Length {fmt_time(dur)}")
@@ -945,6 +947,10 @@ class GifMakerApp:
         src = self.v["src"].get().strip()
         if not os.path.isfile(src):
             raise ValueError("Choose a video file first.")
+        if os.path.normcase(src) != os.path.normcase(self.info_path or ""):
+            end = self.v["end"].get()  # typed or pasted, not picked: read it now, keeping the times as entered
+            self._probe(src)
+            self.v["end"].set(end)
         name = self.v["format"].get()
         fmt = FORMATS[name]
         if fmt["encoder"] and fmt["encoder"] not in self.encoders:
