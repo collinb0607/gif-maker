@@ -1012,6 +1012,9 @@ class GifMakerApp:
                 dst = self._dest_path(opts["ext"])
                 if not self._confirm_overwrite(dst):
                     return
+        except tk.TclError:  # what a number box raises when it's blank or holds text
+            messagebox.showwarning("Check settings", "Frame rate, speed, colors and quality must be numbers.")
+            return
         except ValueError as e:
             messagebox.showwarning("Check settings", str(e))
             return
